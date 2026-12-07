@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { uploadToStorage } from '@/lib/upload-client'
 
 /**
  * Browser-side dictation lifecycle:
@@ -140,16 +141,29 @@ export function useDictation({ onTranscript, onError }: UseDictationOptions): Us
 
         setState('transcribing')
         try {
-          const form = new FormData()
           // Filename matters: some servers infer the mime from the
           // extension. Pick one that matches the recorder's output.
           const ext =
             mimeRef.current.includes('mp4') ? 'm4a'
             : mimeRef.current.includes('ogg') ? 'ogg'
             : 'webm'
-          form.append('audio', blob, `dictation.${ext}`)
+          const filename = `dictation.${ext}`
 
-          const res = await fetch('/api/transcribe', { method: 'POST', body: form })
+          // Request bodies over 4.5 MB are refused, so long recordings go
+          // to storage first and only their link is sent.
+          let res: Response
+          if (blob.size > 4 * 1024 * 1024) {
+            const { url } = await uploadToStorage(blob, { name: filename, contentType: blob.type })
+            res = await fetch('/api/transcribe', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url }),
+            })
+          } else {
+            const form = new FormData()
+            form.append('audio', blob, filename)
+            res = await fetch('/api/transcribe', { method: 'POST', body: form })
+          }
           if (!res.ok) {
             const payload = await res.json().catch(() => ({}))
             throw new Error(payload.error || `Transcription failed (${res.status}).`)

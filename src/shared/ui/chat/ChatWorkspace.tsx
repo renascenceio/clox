@@ -142,7 +142,11 @@ export interface Attachment {
    *  vision-capable models should see this as an image part. */
   contentType: string
   size: number
+  /** Storage link (`/api/files/…`) once uploaded; a local preview or ''
+   *  while uploading; a data URL when the upload fell back to inline. */
   dataUrl: string
+  /** Still going up to storage — Send waits for it. */
+  uploading?: boolean
 }
 
 export interface ChatWorkspaceProps {
@@ -1837,10 +1841,12 @@ function AttachmentStrip({
               borderRadius: 2,
               fontFamily: mono, fontSize: 11,
               maxWidth: 220,
+              opacity: a.uploading ? 0.6 : 1,
             }}
-            title={`${a.name} · ${formatBytes(a.size)}`}
+            title={`${a.name} · ${formatBytes(a.size)}${a.uploading ? ' · uploading' : ''}`}
+            aria-busy={a.uploading || undefined}
           >
-            {isImage ? (
+            {isImage && a.dataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={a.dataUrl}
@@ -1853,6 +1859,9 @@ function AttachmentStrip({
             <span style={{
               color: p.ink, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis',
             }}>{a.name}</span>
+            {a.uploading && (
+              <span style={{ color: p.inkMuted, whiteSpace: 'nowrap' }}>uploading…</span>
+            )}
             {onRemove && (
               <button
                 type="button"

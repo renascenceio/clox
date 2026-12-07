@@ -7,6 +7,7 @@ import { assertBudget } from '@/lib/projects/server'
 import { recordUsage, type getCallerForLogging } from '@/lib/projects/usage'
 import { checkCredit } from '@/lib/credits'
 import { uploadChatOutput } from '@/lib/storage/chat-outputs'
+import { resolveStoredAttachments, storedPathFromUrl } from '@/lib/storage/uploads'
 import { getCapability, type ModalityKind } from '@/lib/ai-capabilities'
 import { describeGatewayError } from './server'
 
@@ -35,7 +36,9 @@ export async function readMediaRequest(request: Request): Promise<MediaRequest |
   }
   const prompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
   const files = Array.isArray(body.files)
-    ? body.files.filter(f => f && typeof f.url === 'string' && f.url.startsWith('data:')).slice(0, 8)
+    ? body.files
+        .filter(f => f && typeof f.url === 'string' && (f.url.startsWith('data:') || storedPathFromUrl(f.url)))
+        .slice(0, 8)
     : []
   return {
     prompt,
@@ -80,6 +83,23 @@ export function logUsage(
       chatId: entry.chatId,
     })
   }
+}
+
+/** Reference images uploaded to storage → data URLs (original size, so
+ *  upscalers get every pixel). Signed-out callers can only send data URLs. */
+export async function resolveMediaFiles(
+  files: MediaFile[],
+  caller: Awaited<ReturnType<typeof getCallerForLogging>>,
+): Promise<MediaFile[]> {
+  if (!caller) return files.filter(f => f.url.startsWith('data:'))
+  const [msg] = await resolveStoredAttachments(
+    [{ experimental_attachments: files }],
+    caller.userId,
+    { originalImages: true },
+  )
+  return (msg.experimental_attachments ?? []).filter(
+    (f): f is MediaFile => typeof f.url === 'string' && f.url.startsWith('data:'),
+  ).map(f => ({ ...f, contentType: f.contentType ?? 'application/octet-stream' }))
 }
 
 /** data: URL → bytes + media type. */

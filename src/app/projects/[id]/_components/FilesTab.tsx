@@ -2,6 +2,8 @@
 
 import { useEffect, useState, useCallback, useRef } from 'react'
 import type { ProjectFull, ProjectFile } from '../_types'
+import { uploadToStorage } from '@/lib/upload-client'
+import { MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '@/lib/upload-limits'
 
 export default function FilesTab({
   project,
@@ -29,27 +31,21 @@ export default function FilesTab({
 
   useEffect(() => { load() }, [load])
 
-  /**
-   * Files are stored as data URLs in this build. The metadata row keeps the
-   * `blob_url` field set to a `data:<type>;base64,...` payload, which lets us
-   * defer setting up a real Vercel Blob bucket. We cap the size at ~3 MB; for
-   * larger files we surface a clear error so the user can downscale or wait
-   * for the Blob integration.
-   */
+  /** Files go straight into storage; the row keeps only where they are. */
   async function uploadOne(file: File) {
-    const MAX = 3 * 1024 * 1024
-    if (file.size > MAX) {
-      throw new Error(`"${file.name}" is ${(file.size / 1024 / 1024).toFixed(1)} MB — file storage is capped at ${MAX / 1024 / 1024} MB until Vercel Blob is connected.`)
+    if (file.size > MAX_UPLOAD_BYTES) {
+      throw new Error(`"${file.name}" is ${(file.size / 1024 / 1024).toFixed(1)} MB — files can be up to ${MAX_UPLOAD_LABEL}.`)
     }
-    const dataUrl = await readAsDataUrl(file)
+    const contentType = file.type || 'application/octet-stream'
+    const { path } = await uploadToStorage(file, { name: file.name, contentType, projectId: project.id })
     const res = await fetch(`/api/projects/${project.id}/files`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         name: file.name,
-        content_type: file.type || 'application/octet-stream',
+        content_type: contentType,
         size_bytes: file.size,
-        blob_url: dataUrl,
+        storage_path: path,
       }),
     })
     if (!res.ok) {
@@ -171,15 +167,6 @@ export default function FilesTab({
       )}
     </div>
   )
-}
-
-function readAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => resolve(reader.result as string)
-    reader.onerror = () => reject(reader.error ?? new Error('Could not read file'))
-    reader.readAsDataURL(file)
-  })
 }
 
 function humanSize(bytes: number): string {

@@ -19,6 +19,7 @@ import {
   hostInputs,
   logUsage,
   readMediaRequest,
+  resolveMediaFiles,
   seedFrom,
   warningText,
   withDefaults,
@@ -42,7 +43,9 @@ export async function POST(request: Request) {
   if (!prompt) return Response.json({ success: false, error: 'Prompt is required' }, { status: 400 })
 
   const ops = caps.supported_operations ?? ['text-to-video']
-  const images = files.filter(f => f.contentType.startsWith('image/')).map(f => decodeDataUrl(f.url))
+  const images = (await resolveMediaFiles(files, caller))
+    .filter(f => f.contentType.startsWith('image/'))
+    .map(f => decodeDataUrl(f.url))
   const mode = typeof params.mode === 'string' && ops.includes(params.mode)
     ? params.mode
     : images.length === 0

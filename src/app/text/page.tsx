@@ -72,6 +72,8 @@ import { SIGNED_OUT_USER, cachedIdentity, watchIdentity } from '@/shared/ui/chat
 import { saveTranscript } from '@/lib/transcript-store'
 import { restoreTranscript } from '@/lib/chat-cloud'
 import { fitAttachments } from '@/lib/request-fit'
+import { uploadToStorage } from '@/lib/upload-client'
+import { INLINE_FALLBACK_BYTES, MAX_UPLOAD_BYTES, MAX_UPLOAD_LABEL } from '@/lib/upload-limits'
 import { parseStored } from '@/lib/storage/file-url'
 
 /* =====================================================================
@@ -859,37 +861,67 @@ export default function TextPage() {
   // serialise files to data URLs so they survive re-renders cleanly and can
   // be passed straight to useChat's `experimental_attachments`.
   const [attachments, setAttachments] = useState<Attachment[]>([])
+  // Uploads in flight, so Send can wait for them instead of dropping files.
+  const uploadsRef = useRef(new Map<string, Promise<Attachment | null>>())
+  const sendingRef = useRef(false)
 
-  // Files travel inside the request as base64 (+33%), and the hosting
-  // platform refuses bodies over 4.5 MB — an 8 MB cap let people attach
-  // files that could never be sent.
-  const MAX_ATTACHMENT_BYTES = 3 * 1024 * 1024 // 3 MB per file
+  // Files go straight from the browser to storage and the request only
+  // carries their link, so the 4.5 MB request limit doesn't apply. If the
+  // upload fails, small files still ride along inline as before.
+  async function uploadAttachment(file: File, draft: Attachment): Promise<Attachment | null> {
+    try {
+      const { url } = await uploadToStorage(file, { name: file.name, contentType: draft.contentType })
+      if (!url) throw new Error('No file link returned')
+      return { ...draft, dataUrl: url, uploading: false }
+    } catch (err) {
+      console.error('[clox] attachment upload failed:', file.name, err)
+      if (file.size <= INLINE_FALLBACK_BYTES) {
+        try {
+          return { ...draft, dataUrl: await fileToDataUrl(file), uploading: false }
+        } catch { /* reported below */ }
+      }
+      window.alert(`"${file.name}" could not be uploaded. Please try again.`)
+      return null
+    }
+  }
 
-  async function handleAttach(files: FileList) {
-    const next: Attachment[] = []
+  function handleAttach(files: FileList) {
     for (const file of Array.from(files)) {
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        window.alert(`"${file.name}" is too large to attach (max 3 MB).`)
+      if (file.size > MAX_UPLOAD_BYTES) {
+        window.alert(`"${file.name}" is too large to attach (max ${MAX_UPLOAD_LABEL}).`)
         continue
       }
-      try {
-        const dataUrl = await fileToDataUrl(file)
-        next.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-          name: file.name,
-          contentType: file.type || 'application/octet-stream',
-          size: file.size,
-          dataUrl,
-        })
-      } catch (err) {
-        console.error('[v0] failed to read attachment:', file.name, err)
+      const contentType = file.type || 'application/octet-stream'
+      const draft: Attachment = {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        name: file.name,
+        contentType,
+        size: file.size,
+        dataUrl: contentType.startsWith('image/') ? URL.createObjectURL(file) : '',
+        uploading: true,
       }
+      setAttachments(curr => [...curr, draft])
+      const job = uploadAttachment(file, draft).then(done => {
+        if (draft.dataUrl.startsWith('blob:')) URL.revokeObjectURL(draft.dataUrl)
+        uploadsRef.current.delete(draft.id)
+        setAttachments(curr => done
+          ? curr.map(a => (a.id === draft.id ? done : a))
+          : curr.filter(a => a.id !== draft.id))
+        return done
+      })
+      uploadsRef.current.set(draft.id, job)
     }
-    if (next.length > 0) setAttachments(curr => [...curr, ...next])
   }
 
   function handleRemoveAttachment(id: string) {
+    uploadsRef.current.delete(id)
     setAttachments(curr => curr.filter(a => a.id !== id))
+  }
+
+  /** The attachments to send, once any that are still uploading are in. */
+  async function readyAttachments(): Promise<Attachment[]> {
+    const done = await Promise.all(attachments.map(a => uploadsRef.current.get(a.id) ?? a))
+    return done.filter((a): a is Attachment => a !== null && !a.uploading && Boolean(a.dataUrl))
   }
 
   const activeParams =
@@ -919,6 +951,15 @@ export default function TextPage() {
   async function handleSend() {
     const promptText = (input || '').trim()
     if (!promptText && attachments.length === 0) return
+    if (sendingRef.current) return
+    sendingRef.current = true
+    let sendable: Attachment[]
+    try {
+      sendable = await readyAttachments()
+    } finally {
+      sendingRef.current = false
+    }
+    if (!promptText && sendable.length === 0) return
 
     const c = ensureActiveChat(modality, promptText || '(attachment)', selectedModel.name)
     if (c.id !== activeChatId) {
@@ -987,8 +1028,8 @@ export default function TextPage() {
         ? `${composedSystemPrompt}\n\n${autoBlock}`
         : composedSystemPrompt
 
-      const expAttachments = attachments.length > 0
-        ? attachments.map(a => ({ name: a.name, contentType: a.contentType, url: a.dataUrl }))
+      const expAttachments = sendable.length > 0
+        ? sendable.map(a => ({ name: a.name, contentType: a.contentType, url: a.dataUrl }))
         : undefined
 
       // Build the second-arg options. AI SDK 4's `ChatRequestOptions`
@@ -1057,10 +1098,10 @@ export default function TextPage() {
     ])
     setInput('')
 
-    // Reference images / start frames ride along as data URLs. Only image
-    // and video models take them.
+    // Reference images / start frames ride along as storage links (or data
+    // URLs when the upload fell back). Only image and video models take them.
     const mediaFiles = modality === 'image' || modality === 'video'
-      ? attachments
+      ? sendable
           .filter(a => a.contentType.startsWith('image/'))
           .map(a => ({ name: a.name, contentType: a.contentType, url: a.dataUrl }))
       : []
