@@ -3,6 +3,7 @@ import { transcribe } from 'ai7'
 import { defaultModelId, resolveModelId } from '@/lib/gateway/catalog'
 import { describeGatewayError, mediaGateway } from '@/lib/gateway/server'
 import { checkCredit } from '@/lib/credits'
+import { readStoredFile, storedPathFromUrl } from '@/lib/storage/uploads'
 
 /**
  * POST /api/transcribe
@@ -20,29 +21,48 @@ export async function POST(req: Request) {
   const gate = await checkCredit()
   if (gate.blocked) return gate.blocked
   try {
-    const form = await req.formData()
-    const audio = form.get('audio')
-    if (!(audio instanceof Blob)) {
-      return NextResponse.json({ error: 'Missing `audio` blob.' }, { status: 400 })
+    // Long recordings are uploaded to storage first (request bodies over
+    // 4.5 MB are refused by the platform) and sent as { url } JSON.
+    let audio: Uint8Array
+    let requested: unknown
+    let language: unknown
+    if ((req.headers.get('content-type') ?? '').includes('application/json')) {
+      const body = await req.json().catch(() => ({}))
+      const path = typeof body.url === 'string' ? storedPathFromUrl(body.url) : null
+      if (!path || !path.startsWith(`${gate.caller.userId}/`)) {
+        return NextResponse.json({ error: 'Recording not found.' }, { status: 404 })
+      }
+      const file = await readStoredFile(path)
+      if (!file) return NextResponse.json({ error: 'Recording not found.' }, { status: 404 })
+      audio = new Uint8Array(file.buf)
+      requested = body.model
+      language = body.language
+    } else {
+      const form = await req.formData()
+      const blob = form.get('audio')
+      if (!(blob instanceof Blob)) {
+        return NextResponse.json({ error: 'Missing `audio` blob.' }, { status: 400 })
+      }
+      audio = new Uint8Array(await blob.arrayBuffer())
+      requested = form.get('model')
+      language = form.get('language')
     }
-    if (audio.size === 0) {
+    if (audio.byteLength === 0) {
       return NextResponse.json({ error: 'Empty recording.' }, { status: 400 })
     }
     // 25 MB is the provider ceiling and far above a dictation clip.
-    if (audio.size > 25 * 1024 * 1024) {
+    if (audio.byteLength > 25 * 1024 * 1024) {
       return NextResponse.json({ error: 'Recording too long.' }, { status: 413 })
     }
 
-    const requested = form.get('model')
     const modelId = typeof requested === 'string'
       ? resolveModelId(requested, 'transcription')
       : defaultModelId('transcription')
-    const language = form.get('language')
 
     const gateway = await mediaGateway()
     const result = await transcribe({
       model: gateway.transcriptionModel(modelId),
-      audio: new Uint8Array(await audio.arrayBuffer()),
+      audio,
       maxRetries: 1,
       ...(typeof language === 'string' && language
         ? { providerOptions: { openai: { language } } }

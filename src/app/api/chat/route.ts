@@ -15,6 +15,7 @@ import { makeBashTool } from '@/lib/tools/sandbox-bash'
 import { makePythonTool } from '@/lib/tools/sandbox-python'
 import { mountAttachments, collectOutputs, collectState, prewarmSandbox, setSandboxOwner, type AttachmentToMount } from '@/lib/sandbox/manager'
 import { uploadChatOutput, saveWorkspaceFile } from '@/lib/storage/chat-outputs'
+import { resolveStoredAttachments } from '@/lib/storage/uploads'
 import { makeBrowserTool } from '@/lib/tools/browser'
 import { waitUntil } from '@vercel/functions'
 import { startRun, type RunRecorder } from '@/lib/chat-runs'
@@ -284,13 +285,19 @@ async function inflateAttachments(raw: unknown): Promise<unknown> {
     })
   }
 
+  // The attachments now live in `content`. Leaving the field on makes the
+  // AI SDK treat the message as a UI message and re-wrap the parts, which
+  // fails validation ("Invalid prompt") for every message with a file.
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const { experimental_attachments: _consumed, ...rest } = m
+
   // If we ended up with only one text part, return it as a string for
   // maximum compatibility with text-only models.
   if (parts.length === 1 && parts[0].type === 'text') {
-    return { ...m, content: (parts[0] as { text: string }).text }
+    return { ...rest, content: (parts[0] as { text: string }).text }
   }
 
-  return { ...m, content: parts }
+  return { ...rest, content: parts }
 }
 
 /**
@@ -496,9 +503,13 @@ export async function POST(req: Request) {
     // attachments may need a 100-300ms extraction pass, and a typical
     // chat with one or two prior turns gets to the model noticeably
     // faster when we let them run concurrently rather than serially.
-    const inflatedMessages = await Promise.all(
-      (Array.isArray(messages) ? messages : []).map(inflateAttachments),
+    // Attachments arrive as links to files the browser already put in
+    // storage (up to 30 MB each); read the caller's own ones back here.
+    const withFiles = await resolveStoredAttachments(
+      Array.isArray(messages) ? (messages as unknown[]) : [],
+      gate.caller.userId,
     )
+    const inflatedMessages = await Promise.all(withFiles.map(inflateAttachments))
 
     // ── Auto-compaction (Phase 3) ───────────────�����─────────────────
     //
@@ -786,7 +797,7 @@ export async function POST(req: Request) {
     // replacement, so vision and inline-text behaviours are unchanged.
     if (sandboxArmed && chatId) {
       try {
-        const buffers = extractAttachmentBuffers(Array.isArray(messages) ? messages : [])
+        const buffers = extractAttachmentBuffers(withFiles)
         if (buffers.length > 0) await mountAttachments(chatId, buffers)
       } catch (e) {
         // Mounting failure is non-fatal — the model will still try, get

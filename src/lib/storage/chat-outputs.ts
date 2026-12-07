@@ -45,6 +45,11 @@ function getServiceClient() {
   return _serviceClient
 }
 
+/** The private `chat-outputs` bucket (service role). */
+export function chatOutputsBucket() {
+  return getServiceClient().storage.from(BUCKET)
+}
+
 export interface ChatOutputUpload {
   /** Authenticated user id (from caller). */
   userId: string

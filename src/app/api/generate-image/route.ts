@@ -20,6 +20,7 @@ import {
   errorResponse,
   logUsage,
   readMediaRequest,
+  resolveMediaFiles,
   seedFrom,
   warningText,
   withDefaults,
@@ -42,7 +43,9 @@ export async function POST(request: Request) {
   const entry = catalogEntry(modelId)
   if (!entry) return Response.json({ success: false, error: `Unknown image model ${req.model}` }, { status: 400 })
 
-  const images = files.filter(f => f.contentType.startsWith('image/')).map(f => decodeDataUrl(f.url))
+  const images = (await resolveMediaFiles(files, caller))
+    .filter(f => f.contentType.startsWith('image/'))
+    .map(f => decodeDataUrl(f.url))
   if (!prompt && images.length === 0) {
     return Response.json({ success: false, error: 'Prompt is required' }, { status: 400 })
   }

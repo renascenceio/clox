@@ -3,6 +3,9 @@ import { getProjectForViewer, assertProjectAdmin, logActivity } from '@/lib/proj
 
 export const dynamic = 'force-dynamic'
 
+/** `blob_url` of a file kept in the storage bucket: `storage:<path>`. */
+const STORAGE_PREFIX = 'storage:'
+
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
@@ -13,7 +16,13 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       .eq('project_id', id)
       .order('created_at', { ascending: false })
     if (error) throw error
-    return NextResponse.json({ files: data ?? [] })
+    // Files kept in storage are opened through the member-checked link.
+    const files = (data ?? []).map(f =>
+      typeof f.blob_url === 'string' && f.blob_url.startsWith(STORAGE_PREFIX)
+        ? { ...f, blob_url: `/api/projects/${id}/files/${f.id}` }
+        : f,
+    )
+    return NextResponse.json({ files })
   } catch (err) {
     const e = err as Error & { status?: number }
     return NextResponse.json({ error: e.message }, { status: e.status ?? 500 })
@@ -26,12 +35,23 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const ctx = await assertProjectAdmin(id)
     const body = await req.json().catch(() => ({}))
     const name = String(body.name ?? '').trim()
-    const blob_url = String(body.blob_url ?? '').trim()
+    const storagePath = typeof body.storage_path === 'string' ? body.storage_path : ''
+    if (storagePath) {
+      const parts: string[] = storagePath.split('/')
+      // Only slots handed out by /api/uploads for THIS project.
+      if (parts.length !== 4 || parts[0] !== 'projects' || parts[1] !== id || parts.some(p => !p || p === '..')) {
+        return NextResponse.json({ error: 'Invalid file location' }, { status: 400 })
+      }
+    }
+    const blob_url = storagePath ? `${STORAGE_PREFIX}${storagePath}` : String(body.blob_url ?? '').trim()
+    if (!storagePath && blob_url.length > 4_000_000) {
+      return NextResponse.json({ error: 'File too large to store inline' }, { status: 413 })
+    }
     const content_type = body.content_type ? String(body.content_type) : null
     const size_bytes = Math.max(0, Number(body.size_bytes ?? 0))
     const extracted_text = body.extracted_text ? String(body.extracted_text) : null
     if (!name || !blob_url) {
-      return NextResponse.json({ error: 'name and blob_url are required' }, { status: 400 })
+      return NextResponse.json({ error: 'name and a file are required' }, { status: 400 })
     }
 
     const { data, error } = await ctx.supabase
