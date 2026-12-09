@@ -1199,6 +1199,9 @@ export async function POST(req: Request) {
                   }),
                   projectId: projectId ?? null,
                   chatId: chatId ?? null,
+                  cacheReadTokens: claudeUsage?.cacheReadTokens ?? 0,
+                  cacheWriteTokens: claudeUsage?.cacheWriteTokens ?? 0,
+                  client: caller.client,
                 })
               } catch (e) {
                 console.error('[v0] usage log failed:', (e as Error).message)

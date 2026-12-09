@@ -42,6 +42,9 @@ export const REGISTRY: StorageEntry[] = [
   // ── Analytics (loaded only with consent) ──────────────────────────────
   { match: 'Vercel Web Analytics', kind: 'script', category: 'analytics', provider: 'Vercel', purpose: 'Counts page views and referrers. No cookies, no cross-site identifier; private parts of addresses removed.', duration: 'No storage on your device' },
   { match: 'Vercel Speed Insights', kind: 'script', category: 'analytics', provider: 'Vercel', purpose: 'Measures how fast pages load and respond (Core Web Vitals).', duration: 'No storage on your device' },
+  { match: 'Omma usage insights', kind: 'script', category: 'analytics', provider: 'Omma', purpose: 'Time spent in the app, which section you open, and your device type, browser and country, so we can see how Omma is used. Never shared.', duration: 'Kept with your account' },
+  { match: 'omma_presence_sid', kind: 'sessionStorage', category: 'analytics', provider: 'Omma', purpose: 'Random ID for this tab, so time in the app is counted once.', duration: 'Until the tab closes' },
+  { match: 'omma_mode', kind: 'cookie', category: 'analytics', provider: 'Omma', purpose: 'Whether Omma runs as the installed app or in a browser tab.', duration: '1 year' },
 ]
 
 export function entriesFor(category: ConsentCategory): StorageEntry[] {

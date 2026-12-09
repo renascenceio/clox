@@ -59,6 +59,16 @@ const SECTIONS: RailSection[] = [
         ),
       },
       {
+        label: 'Analytics',
+        href: '/admin/analytics',
+        icon: (
+          <svg width="13" height="13" viewBox="0 0 13 13" fill="none">
+            <path d="M1.5 11.5h10M2.5 9l2.5-3 2.5 2 3-4.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round" />
+            <circle cx="10.5" cy="3.5" r="1" fill="currentColor" />
+          </svg>
+        ),
+      },
+      {
         label: 'Usage & cost',
         href: '/admin/usage',
         icon: (

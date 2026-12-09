@@ -16,6 +16,8 @@ import { chargeCredit } from '@/lib/credits'
 import { createClient as createServerClient } from '@/lib/supabase/server'
 import { TEXT_PRICES, IMAGE_PRICES } from '@/lib/gateway/prices.generated'
 import { creditsFor } from '@/lib/plans'
+import { headers, cookies } from 'next/headers'
+import { readClientInfo, APP_MODE_COOKIE, type ClientInfo } from '@/lib/analytics/client-info'
 
 export type Modality = 'text' | 'image' | 'video' | 'audio' | 'research' | 'code'
 
@@ -127,6 +129,10 @@ export interface RecordUsageInput {
   costUsd?: number
   projectId?: string | null
   chatId?: string | null
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  /** Where the call came from — read at the start of the request. */
+  client?: ClientInfo | null
 }
 
 /**
@@ -162,6 +168,13 @@ export async function recordUsage(input: RecordUsageInput): Promise<number> {
     credits: creditsFor(cost),
     domain: input.domain ?? null,
     is_free_domain: Boolean(input.isFreeDomain),
+    cache_read_tokens: input.cacheReadTokens ? Math.max(0, Math.floor(input.cacheReadTokens)) : null,
+    cache_write_tokens: input.cacheWriteTokens ? Math.max(0, Math.floor(input.cacheWriteTokens)) : null,
+    device: input.client?.device ?? null,
+    os: input.client?.os ?? null,
+    browser: input.client?.browser ?? null,
+    app_mode: input.client?.appMode ?? null,
+    country: input.client?.country ?? null,
   })
   if (error) console.error('[v0] recordUsage failed:', error.message)
   await chargeCredit(input.userId, input.domain, cost)
@@ -178,7 +191,14 @@ export async function getCallerForLogging() {
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) return null
     const domain = (user.email ?? '').split('@')[1]?.toLowerCase() ?? null
-    return { userId: user.id, email: user.email ?? null, domain }
+    let client: ClientInfo | null = null
+    try {
+      const [h, c] = await Promise.all([headers(), cookies()])
+      client = readClientInfo(h, c.get(APP_MODE_COOKIE)?.value)
+    } catch {
+      client = null
+    }
+    return { userId: user.id, email: user.email ?? null, domain, client }
   } catch {
     return null
   }
