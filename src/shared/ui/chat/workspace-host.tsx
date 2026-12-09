@@ -24,6 +24,7 @@ import {
 import { usePathname, useRouter } from 'next/navigation'
 import ChatWorkspace, { type ChatWorkspaceProps } from './ChatWorkspace'
 import { startChatCloud } from '@/lib/chat-cloud'
+import { trackPage } from '@/lib/presence'
 import { PREFETCH_PATHS, beginNav, endNav, useNavPending } from './nav-pending'
 
 type Register = (owner: object, props: ChatWorkspaceProps | null) => void
@@ -95,7 +96,10 @@ function HostReady() {
   // Save chats on the server and bring down ones from other devices. Only
   // inside the app — the public pages have no chats and no session.
   useEffect(() => {
-    if (APP_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`))) startChatCloud()
+    if (APP_PATHS.some(p => pathname === p || pathname.startsWith(`${p}/`))) {
+      startChatCloud()
+      trackPage(pathname)
+    }
   }, [pathname])
   return null
 }

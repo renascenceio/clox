@@ -81,6 +81,7 @@ export function logUsage(
       chatType: entry.modality,
       projectId: entry.projectId,
       chatId: entry.chatId,
+      client: caller.client,
     })
   }
 }
